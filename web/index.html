@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Retail / 售后与运营工作台</title>
+<style>
+:root{--ink:#192e31;--gray:#637878;--edge:#d9e4df;--green:#096951;--paper:#f4f7f5}
+*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.65 system-ui,"Microsoft YaHei",sans-serif}
+header{background:#113737;color:white}header>div,main{max-width:1210px;margin:auto;padding:0 4vw}
+header>div,.row,.tabs{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header>div{height:72px}
+mark{background:#c5f388;padding:3px 9px;border-radius:8px;font-weight:800;font-size:18px}header b{letter-spacing:1px}
+#status{margin-left:auto;color:#cce1da;font-size:13px}
+main{padding-block:32px}h1,h2,h3,p{margin:0}h1{font-size:30px;letter-spacing:-1px}h2{font-size:17px}
+h3,.caption{font-size:12px;letter-spacing:1px;color:var(--gray)}.row{justify-content:space-between}
+.tabs{gap:3px;padding:4px;border:1px solid var(--edge);border-radius:12px;background:#e7efeb}
+button,select,input{border:1px solid var(--edge);border-radius:8px;font:inherit;color:inherit;background:white;padding:9px 15px;min-width:0}
+button{cursor:pointer;font-size:14px;font-weight:550}button:hover{border-color:var(--green);color:var(--green)}
+button.active,button.primary{color:#fff;background:var(--green);border-color:var(--green)}button:disabled{opacity:.5;cursor:progress}
+.tabs button{background:none;border:0}.tabs button.active{background:white;color:var(--green);box-shadow:0 1px 4px #1232}
+#grid{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(290px,1fr);gap:20px;margin-top:24px}
+article{background:white;border-radius:16px;border:1px solid var(--edge);padding:23px;margin-bottom:18px;overflow-wrap:anywhere}
+#order{width:100%;margin:10px 0}#ask{display:flex;gap:8px;margin:12px 0}#question{flex:1}#examples{display:flex;flex-wrap:wrap;gap:7px}
+#examples button{font-weight:400;font-size:13px;padding:6px 10px;color:var(--green);background:#f1f9f5}
+#answer{margin-top:18px;line-height:1.85;white-space:pre-wrap}
+#trace{color:var(--green);font-size:13px}#result{min-height:204px}#mode{color:#62746b}
+.ticket{border-top:1px solid var(--edge);padding:16px 0 3px;margin-top:14px}.ticket p,.muted{color:var(--gray);font-size:13px}
+.ticket button{margin:10px 6px 0 0}.badge{color:#12644e;background:#e6f6ed;border-radius:7px;padding:3px 8px;font-size:12px}
+table{border-collapse:collapse;width:100%;margin-top:12px;text-align:left;font-variant-numeric:tabular-nums}
+td,th{padding:10px;border-bottom:1px solid var(--edge)}th{font-size:12px;color:var(--gray);background:#f2f6f3}
+details{margin-top:14px}summary{cursor:pointer;color:var(--green);font-size:13px}pre{font-size:13px;white-space:pre-wrap;background:#eef4f1;padding:14px;border-radius:8px}#extra{overflow:auto}
+footer{font-size:12px;color:var(--gray);margin-top:10px}#error{color:#9d341f}#auth{margin-top:14px}
+[hidden]{display:none!important}@media(max-width:760px){#grid{display:block}main{padding-top:20px}article{padding:16px}header>div{height:auto;min-height:65px}#status{font-size:11px}.tabs button{padding:8px}#ask button{padding-inline:10px}}
+</style></head>
+<body>
+<header><div><mark>R</mark><b>RETAIL / OPS</b><span id="status"></span></div></header>
+<main>
+<div class="row"><h1>售后与运营工作台</h1><nav class="tabs" id="roles"></nav></div>
+<form id="auth" hidden><input type="password" id="token" placeholder="输入角色令牌" autocomplete="off"><button>连接</button></form>
+<div id="grid">
+<section>
+<article id="compose"><h2 id="title"></h2><select id="order" aria-label="选择订单"></select>
+<form id="ask"><input id="question" required maxlength="500" placeholder="查询订单或咨询售后政策" aria-label="输入问题"><button class="primary" id="send">发送 ↗</button></form>
+<div id="examples"></div></article>
+<article id="result"><div class="row"><h2>处理结果</h2><small id="mode"></small></div>
+<p id="error" role="alert"></p><div id="answer" aria-live="polite"></div><div id="extra"></div></article>
+</section>
+<aside><article><div class="row"><h2 id="asideTitle">退货待办</h2><button id="refresh">刷新</button></div><div id="pending"></div></article>
+<article><h3>本次执行路径</h3><p id="trace">等待请求</p></article></aside>
+</div><footer>演示数据 · 仅模拟整单退货，审批通过后生成申请，不发生支付或退款。演示模式允许切换身份。</footer>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const roles={buyer:"顾客",reviewer:"审核员",analyst:"运营分析"};
+const stages={customer:"待顾客确认",reviewer:"待审核",withdrawn:"已撤回",declined:"已驳回",requested:"已申请",expired:"已失效"};
+const make=(tag,text,cn="")=>{const e=document.createElement(tag);e.textContent=text;e.className=cn;return e};
+const button=(label,fn,cn)=>{const b=make("button",label,cn);b.type="button";b.onclick=fn;return b};
+let auth="",actor="",demo=false,busy=false;
+async function api(path,data){
+ const response=await fetch(path,{method:data?"POST":"GET",headers:{"Authorization":"Bearer "+auth,"Content-Type":"application/json"},body:data?JSON.stringify(data):undefined});
+ const result=await response.json();
+ if(!response.ok)throw Error(typeof result.detail==="string"?result.detail:"请检查输入内容。");
+ return result
+}
+async function task(work){
+ if(busy)return;busy=true;$("error").textContent="";
+ document.querySelectorAll("button").forEach(b=>b.disabled=true);
+ try{await work()}catch(err){$("error").textContent=err.message}
+ finally{busy=false;document.querySelectorAll("button").forEach(b=>b.disabled=false)}
+}
+function details(title,body){
+ const block=make("details","");block.append(make("summary",title),make("pre",body));$("extra").append(block)
+}
+function show(r){
+ $("answer").textContent=r.answer;$("trace").textContent=r.trace.join("  →  ");$("mode").textContent=r.mode||stages[r.stage]||"";
+ $("extra").replaceChildren();
+ if(r.preview)$("extra").append(make("pre",r.preview.order_id+" · "+r.preview.product+" × "+r.preview.quantity+" · ¥"+r.preview.amount.toFixed(2)));
+ if(r.table){
+  const table=make("table","");
+  [r.table.columns,...r.table.rows].forEach((row,i)=>{const tr=make("tr","");row.forEach(x=>tr.append(make(i?"td":"th",x)));table.append(tr)});
+  $("extra").append(table);details("查看实际 SQL",r.sql)
+ }
+ (r.sources||[]).forEach(s=>details(s.title+" · "+s.id,s.text))
+}
+function decide(t,accept){return task(async()=>{
+ const res=await api("/api/tickets/"+t.id+"/decision",{step:t.stage,accept});show(res);await refresh()
+})}
+async function refresh(){
+ const w=await api("/api/workspace");actor=w.actor;
+ const review=actor==="reviewer",ops=actor==="analyst";
+ $("title").textContent=ops?"运营问数":"订单与政策";$("compose").hidden=review;
+ $("order").hidden=ops;$("question").placeholder=ops?"按商品、订单状态或售后情况统计":"查询订单或咨询售后政策";
+ const prev=$("order").value;
+ $("order").replaceChildren(...w.orders.map(o=>new Option(o.order_id+" · "+o.product+" · "+o.status,o.order_id)));
+ if(w.orders.length)$("order").value=prev||w.orders[3].order_id;
+ const examples=ops?["订单状态分布","各商品销售额","售后统计"]:["查询订单","七天无理由退货政策","申请退货"];
+ $("examples").replaceChildren(...examples.map(q=>button(q,()=>{$("question").value=q;$("ask").requestSubmit()})));
+ $("roles").replaceChildren(...Object.entries(roles).filter(([id])=>demo||id===actor).map(([id,label])=>button(label,()=>switchTo(id),actor===id?"active":"")));
+ $("asideTitle").textContent=ops?"数据范围":"退货待办";const box=$("pending");box.replaceChildren();
+ if(!w.tickets.length)box.append(make("p",ops?"20 笔模拟订单。已完成金额仅计算当前状态为已完成的订单。":review?"顾客确认后，申请会在此出现。":"暂无申请。选择已完成订单后点击申请退货。","muted"));
+ w.tickets.forEach(t=>{
+  const item=make("div","","ticket");const line=make("div","","row");
+  line.append(make("b",t.product),make("span",stages[t.stage],"badge"));
+  item.append(line,make("p",t.order_id+" · ¥"+(t.amount_cents/100).toFixed(2)));
+  if(t.stage===(review?"reviewer":"customer"))item.append(button(review?"批准申请":"确认退货",()=>decide(t,true),"primary"),button(review?"驳回":"撤回",()=>decide(t,false)));
+  box.append(item)
+ })
+}
+function switchTo(key){return task(async()=>{
+ auth=key;$("question").value="";$("extra").replaceChildren();$("pending").replaceChildren();$("order").replaceChildren();$("mode").textContent="";$("trace").textContent="等待请求";
+ $("answer").textContent="";await refresh();
+ $("answer").textContent=actor==="reviewer"?"请核对顾客确认过的退货申请。":actor==="analyst"?"选择一条示例问题，查看当前订单统计与 SQL。":"选择订单后可查询状态，或在此咨询政策、发起退货。"
+})}
+$("refresh").onclick=()=>task(refresh);
+$("auth").onsubmit=e=>{e.preventDefault();switchTo($("token").value);$("token").value=""};
+$("ask").onsubmit=e=>{e.preventDefault();task(async()=>{
+ $("answer").textContent="";$("extra").replaceChildren();$("trace").textContent="处理中…";$("mode").textContent="";
+ try{show(await api("/api/chat",{question:$("question").value,order_id:$("order").value}));await refresh()}
+ catch(err){$("trace").textContent="已停止";throw err}
+})};
+fetch("/health").then(r=>r.json()).then(h=>{
+ demo=h.demo;$("auth").hidden=demo;
+ $("status").textContent=(h.model_configured?"模型已配置":"离线模式")+" · 快照 "+h.snapshot;
+ if(demo)switchTo("buyer")
+});
+</script>
+</body></html>
